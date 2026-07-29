@@ -7,9 +7,29 @@ import { VitePlugin } from '@electron-forge/plugin-vite';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { FuseV1Options, FuseVersion } from '@electron/fuses';
 
+// Code signing and notarization only engage when the Apple credentials are in
+// the environment, so a plain local `yarn make` still produces an unsigned
+// build with no Apple account involved.
+const appleId = process.env.APPLE_ID;
+const appleIdPassword = process.env.APPLE_APP_SPECIFIC_PASSWORD;
+const teamId = process.env.APPLE_TEAM_ID;
+
+// Entitlements are deliberately left to @electron/osx-sign's per-file defaults.
+// They differ per binary - the plugin helper needs
+// allow-unsigned-executable-memory and disable-library-validation, which the
+// main app does not - so pointing every file at one custom entitlements file
+// would strip them from the helper. Hardened runtime is on by default, which
+// notarization requires. The signing identity is auto-discovered: osx-sign
+// picks the "Developer ID Application" certificate out of the keychain.
+const macSigning =
+  appleId && appleIdPassword && teamId
+    ? { osxSign: {}, osxNotarize: { appleId, appleIdPassword, teamId } }
+    : {};
+
 const config: ForgeConfig = {
   packagerConfig: {
     asar: true,
+    ...macSigning,
   },
   rebuildConfig: {},
   makers: [
