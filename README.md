@@ -1,10 +1,13 @@
 # Debugtron
 
-[![lint](https://github.com/pd4d10/debugtron/workflows/lint/badge.svg)](https://github.com/pd4d10/debugtron/actions)
+[![release](https://github.com/blgn94/debugtron-custom/actions/workflows/release.yml/badge.svg)](https://github.com/blgn94/debugtron-custom/actions/workflows/release.yml)
+[![lint](https://github.com/blgn94/debugtron-custom/actions/workflows/lint.yml/badge.svg)](https://github.com/blgn94/debugtron-custom/actions/workflows/lint.yml)
 
 Debugtron is a powerful desktop debugging tool for in-production Electron applications. Built with Electron, React, and TypeScript, it provides a comprehensive interface to discover, launch, and debug any Electron app with professional DevTools integration.
 
 ![Screenshot](assets/0.png)
+
+> A fork of [pd4d10/debugtron](https://github.com/pd4d10/debugtron) by Rongjian Zhang, MIT licensed.
 
 ## ✨ Features
 
@@ -21,15 +24,37 @@ Debugtron is a powerful desktop debugging tool for in-production Electron applic
 
 ## 📦 Installation
 
-Download the latest release for your platform:
+**[📥 Download from GitHub Releases](https://github.com/blgn94/debugtron-custom/releases)**
 
-**[📥 Download from GitHub Releases](https://github.com/pd4d10/debugtron/releases)**
+| Platform | Architectures | Asset |
+| --- | --- | --- |
+| macOS | Apple Silicon, Intel | `Debugtron-<version>-darwin-<arch>.zip` |
+| Windows | x64, ia32 | `Debugtron-<version>-win32-<arch>-Setup.exe` |
+| Linux | x64, arm64 | `Debugtron-<version>-linux-<arch>.deb` / `.rpm` |
 
-### Supported Platforms
+### macOS
 
-- **Windows** (x64)
-- **macOS** (Intel & Apple Silicon)
-- **Linux** (x64, AppImage)
+Unzip and drag `Debugtron.app` into `/Applications`. If macOS reports that the
+app is damaged, or that it cannot be checked for malicious software, the build
+you downloaded is unsigned — clear the quarantine flag:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Debugtron.app
+```
+
+### Windows
+
+Run the `Setup.exe` for your architecture. SmartScreen may warn about an unknown
+publisher; choose **More info** → **Run anyway**.
+
+### Linux
+
+```sh
+sudo dpkg -i Debugtron-*.deb   # Debian, Ubuntu
+sudo rpm -i Debugtron-*.rpm    # Fedora, RHEL
+```
+
+Both packages install a lowercase `debugtron` command on your `PATH`.
 
 ## 🚀 Quick Start
 
@@ -43,44 +68,84 @@ Download the latest release for your platform:
 
 ### Prerequisites
 
-- Node.js 18+
-- Yarn package manager
+- Node.js 22 (see [`.nvmrc`](.nvmrc); the build fails on newer majors)
+- Yarn 1.22
 
 ### Setup
 
-```bash
-# Clone the repository
-git clone https://github.com/pd4d10/debugtron.git
-cd debugtron
-
-# Install dependencies
+```sh
+git clone https://github.com/blgn94/debugtron-custom.git
+cd debugtron-custom
 yarn install
-
-# Start development
-yarn dev
-
-# Build for production
-yarn build
-
-# Package for distribution
-yarn package
 ```
+
+### Scripts
+
+| Command | Purpose |
+| --- | --- |
+| `yarn start` | Run the app in development with hot reload |
+| `yarn package` | Package the app for the current platform, no installer |
+| `yarn make` | Build the installers for the current platform into `out/make` |
+| `yarn lint` | Run ESLint |
+| `yarn type-check` | Run `tsc --noEmit` |
+
+Add `--arch=<x64|arm64|ia32>` to `package` and `make` to target a specific
+architecture.
 
 ### Project Structure
 
 ```
 src/
-├── main/           # Electron main process
-│   ├── actions.ts  # Redux thunk actions
-│   ├── platforms/  # Platform-specific app discovery
-│   └── main.ts     # Main entry point
-├── renderer/       # React frontend
-│   ├── app.tsx     # Main app component
-│   ├── session.tsx # Debug session interface
-│   └── header.tsx  # App selection header
-├── reducers/       # Redux state management
-└── preload.ts      # Secure IPC preload script
+├── main.ts                    # Main process entry point
+├── preload.ts                 # Secure IPC preload script
+├── main/
+│   ├── actions.ts             # Redux thunk actions
+│   ├── store.ts               # Main process store
+│   └── targets/
+│       ├── registry.ts        # Debug target registry
+│       ├── local/             # Locally installed apps
+│       │   ├── adapter.ts
+│       │   └── platforms/     # Per-OS discovery (macos, win, linux)
+│       └── remote/adb.ts      # Remote targets over adb
+├── renderer/                  # React frontend
+│   ├── app.tsx                # Root component
+│   ├── session.tsx            # Debug session interface
+│   ├── device-sidebar.tsx     # Target/device selection
+│   ├── device-panel.tsx
+│   └── xterm.tsx              # Integrated terminal
+└── reducers/                  # Redux state (target, session)
 ```
+
+## 🏷️ Releasing
+
+Pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml), which
+builds all six platform/architecture combinations, then publishes a single
+GitHub Release with every installer attached. Tags containing a hyphen are
+marked as prereleases automatically.
+
+```sh
+npm version 1.2.3 --no-git-tag-version
+git commit -am "release: v1.2.3"
+git push origin main
+git tag v1.2.3 && git push origin v1.2.3
+```
+
+### macOS code signing
+
+The macOS legs sign and notarize when these repository secrets are present, and
+fall back to unsigned builds when they are not, so forks still build:
+
+| Secret | Value |
+| --- | --- |
+| `MACOS_CERTIFICATE` | Base64 of the Developer ID Application `.p12` |
+| `MACOS_CERTIFICATE_PWD` | Password used to export that `.p12` |
+| `APPLE_ID` | Apple ID belonging to the signing team |
+| `APPLE_APP_SPECIFIC_PASSWORD` | App-specific password from appleid.apple.com |
+| `APPLE_TEAM_ID` | Apple Developer team ID |
+
+The workflow verifies its own output with `codesign --verify`,
+`xcrun stapler validate`, and `spctl --assess`, so a build that would fail
+Gatekeeper fails the job instead of reaching users.
 
 ## 🤝 Contributing
 
