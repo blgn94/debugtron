@@ -2,195 +2,117 @@ name: release
 on:
   push:
     tags:
-      - v*.*.*
+      - v*
   workflow_dispatch:
     inputs:
       tag_name:
         description: "Tag to release"
         required: true
 
+permissions:
+  contents: write
+
+env:
+  TAG_NAME: ${{ github.event.inputs.tag_name || github.ref_name }}
+
 jobs:
-  linux:
+  build:
+    name: ${{ matrix.platform }}-${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, platform: linux, arch: x64 }
+          - { os: ubuntu-latest, platform: linux, arch: arm64 }
+          - { os: macos-latest, platform: darwin, arch: x64 }
+          - { os: macos-latest, platform: darwin, arch: arm64 }
+          - { os: windows-latest, platform: win32, arch: x64 }
+          # Squirrel.Windows has no arm64 support, so only x64/ia32 here
+          - { os: windows-latest, platform: win32, arch: ia32 }
+    steps:
+      # Build the tag itself, not the branch the workflow was dispatched from
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG_NAME }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+      # node-gyp needs python for any native dependency that has to be compiled
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # maker-rpm needs rpmbuild, which is not on the ubuntu image
+      - if: matrix.platform == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y rpm
+      - run: corepack enable
+      - run: yarn install --frozen-lockfile
+      - run: yarn make --arch=${{ matrix.arch }} --verbose
+
+      - name: Collect installers
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          version="${TAG_NAME#v}"
+          mkdir -p dist
+          found=0
+          while IFS= read -r file; do
+            case "$file" in
+              *.exe) name="Debugtron-${version}-${PLATFORM}-${ARCH}-Setup.exe" ;;
+              *)     name="Debugtron-${version}-${PLATFORM}-${ARCH}.${file##*.}" ;;
+            esac
+            cp "$file" "dist/${name}"
+            echo "collected ${file} -> dist/${name}"
+            found=$((found + 1))
+          done < <(find out/make -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.zip' -o -name '*.exe' \))
+          if [ "$found" -eq 0 ]; then
+            echo "::error::no installers found under out/make - check the makers in forge.config.ts"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+          overwrite: true
+
+  # Single job publishes everything, so the six build jobs cannot race each
+  # other while creating the release
+  release:
+    needs: build
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        architecture: [x64, arm64]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/download-artifact@v4
         with:
-          node-version-file: ".nvmrc"
-      - uses: actions/setup-python@v4
+          path: dist
+          pattern: installers-*
+          merge-multiple: true
+      - run: ls -l dist
+      - uses: softprops/action-gh-release@v2
         with:
-          python-version: "3.10"
-      - run: corepack enable
-      - run: yarn
-      - if: matrix.architecture == 'x64'
-        run: yarn make --arch=x64 --verbose
-      - if: matrix.architecture == 'arm64'
-        run: yarn make --arch=arm64 --verbose
-      - id: find_assets_rpm
-        run: |
-          ASSET_PATH=$(find ./out/make -path './node_modules' -prune -o -name '*.rpm' -print | head -n 1)
-          ABSOLUTE_ASSET_PATH=$(realpath "$ASSET_PATH")
-          echo "ASSET_RPM_PATH=$ABSOLUTE_ASSET_PATH" >> $GITHUB_ENV
-          BASENAME=$(basename "$ASSET_PATH")
-          echo "ASSET_RPM_BASENAME=$BASENAME" >> $GITHUB_ENV
-        shell: bash
-      - id: find_assets_deb
-        run: |
-          ASSET_PATH=$(find ./out/make -path './node_modules' -prune -o -name '*.deb' -print | head -n 1)
-          ABSOLUTE_ASSET_PATH=$(realpath "$ASSET_PATH")
-          echo "ASSET_DEB_PATH=$ABSOLUTE_ASSET_PATH" >> $GITHUB_ENV
-          BASENAME=$(basename "$ASSET_PATH")
-          echo "ASSET_DEB_BASENAME=$BASENAME" >> $GITHUB_ENV
-        shell: bash
-      - id: upload-artifact-rpm
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ env.ASSET_RPM_BASENAME }}
-          path: ${{ env.ASSET_RPM_PATH }}
-          overwrite: true
-      - id: upload-artifact-deb
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ env.ASSET_DEB_BASENAME }}
-          path: ${{ env.ASSET_DEB_PATH }}
-          overwrite: true
-      - uses: softprops/action-gh-release@v1
-        with:
-          tag_name: ${{ github.event.inputs.tag_name || github.ref_name }}
-          name: ${{ github.event.inputs.tag_name || github.ref_name }}
-          files: ${{ env.ASSET_RPM_PATH }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-      - uses: softprops/action-gh-release@v1
-        with:
-          tag_name: ${{ github.event.inputs.tag_name || github.ref_name }}
-          name: ${{ github.event.inputs.tag_name || github.ref_name }}
-          files: ${{ env.ASSET_DEB_PATH }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-  macos:
-    runs-on: macos-latest
-    strategy:
-      matrix:
-        architecture: [x64, arm64]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: ".nvmrc"
-      - uses: actions/setup-python@v4
-        with:
-          python-version: "3.10"
-      - run: python --version
-      - run: corepack enable
-      - run: corepack prepare yarn
-      - run: yarn
-      - if: matrix.architecture == 'x64'
-        run: yarn make --arch=x64 --verbose
-      - if: matrix.architecture == 'arm64'
-        run: yarn make --arch=arm64 --verbose
-      - id: find_asset
-        run: |
-          ASSET_PATH=$(find ./out/make -path './node_modules' -prune -o -name '*.dmg' -print | head -n 1)
-          ABSOLUTE_ASSET_PATH=$(realpath "$ASSET_PATH")
-          echo "ASSET_PATH=$ABSOLUTE_ASSET_PATH" >> $GITHUB_ENV
-          BASENAME=$(basename "$ASSET_PATH")
-          echo "ASSET_BASENAME=$BASENAME" >> $GITHUB_ENV
-        shell: bash
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ env.ASSET_BASENAME }}
-          path: ${{ env.ASSET_PATH }}
-          overwrite: true
-      - uses: softprops/action-gh-release@v1
-        with:
-          tag_name: ${{ github.event.inputs.tag_name || github.ref_name }}
-          name: ${{ github.event.inputs.tag_name || github.ref_name }}
-          files: ${{ env.ASSET_PATH }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-  windows:
-    runs-on: windows-latest
-    strategy:
-      matrix:
-        architecture: [x64, arm64, i386]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: ".nvmrc"
-      - uses: actions/setup-python@v4
-        with:
-          python-version: "3.10"
-      - run: python --version
-      - run: corepack enable
-      - shell: pwsh
-        run: |
-          $retries = 1
-          $count = 0
-          do {
-            yarn
-            $exitCode = $?
-            if ($exitCode -eq 0) {
-              break
-            }
-            $count++
-            Write-Output "Retrying ($count/$retries)..."
-            Start-Sleep -Seconds 5
-          } while ($count -lt $retries)
-      - if: matrix.architecture == 'x64'
-        run: yarn make --arch=x64 --verbose
-      - if: matrix.architecture == 'arm64'
-        run: yarn make --arch=arm64 --verbose
-      - if: matrix.architecture == 'i386'
-        run: yarn make --arch=ia32 --verbose
-      - if: matrix.architecture == 'arm64'
-        id: find_asset_arm64
-        run: |
-          $assetPath = (Get-ChildItem -Path out/make -Recurse -Filter *.exe | Select-Object -First 1).FullName
-          $basename = [System.IO.Path]::GetFileNameWithoutExtension($assetPath)
-          $extension = [System.IO.Path]::GetExtension($assetPath)
-          $newBasename = ($basename -replace ' ', '-') + "-arm64" + $extension
-          $newFilePath = (Join-Path -Path (Get-Item $assetPath).DirectoryName -ChildPath $newBasename)
-          Rename-Item -Path $assetPath -NewName $newBasename
-          $escapedFilePath = $newFilePath -replace '\\', '\\\\'
-          echo "ASSET_BASENAME=$newBasename" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          echo "ASSET_PATH=$escapedFilePath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-        shell: pwsh
-      - if: matrix.architecture == 'x64'
-        id: find_asset_x64
-        run: |
-          $assetPath = (Get-ChildItem -Path out/make -Recurse -Filter *.exe | Select-Object -First 1).FullName
-          $basename = [System.IO.Path]::GetFileNameWithoutExtension($assetPath)
-          $extension = [System.IO.Path]::GetExtension($assetPath)
-          $newBasename = ($basename -replace ' ', '-') + "-x64" + $extension
-          $newFilePath = (Join-Path -Path (Get-Item $assetPath).DirectoryName -ChildPath $newBasename)
-          Rename-Item -Path $assetPath -NewName $newBasename
-          $escapedFilePath = $newFilePath -replace '\\', '\\\\'
-          echo "ASSET_BASENAME=$newBasename" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          echo "ASSET_PATH=$escapedFilePath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-        shell: pwsh
-      - if: matrix.architecture == 'i386'
-        id: find_asset_x86
-        run: |
-          $assetPath = (Get-ChildItem -Path out/make -Recurse -Filter *.exe | Select-Object -First 1).FullName
-          $basename = [System.IO.Path]::GetFileNameWithoutExtension($assetPath)
-          $extension = [System.IO.Path]::GetExtension($assetPath)
-          $newBasename = ($basename -replace ' ', '-') + "-x86" + $extension
-          $newFilePath = (Join-Path -Path (Get-Item $assetPath).DirectoryName -ChildPath $newBasename)
-          Rename-Item -Path $assetPath -NewName $newBasename
-          $escapedFilePath = $newFilePath -replace '\\', '\\\\'
-          echo "ASSET_BASENAME=$newBasename" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          echo "ASSET_PATH=$escapedFilePath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-        shell: pwsh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ env.ASSET_BASENAME }}
-          path: ${{ env.ASSET_PATH }}
-          overwrite: true
-      - uses: softprops/action-gh-release@v1
-        with:
-          tag_name: ${{ github.event.inputs.tag_name || github.ref_name }}
-          name: ${{ github.event.inputs.tag_name || github.ref_name }}
-          files: ${{ env.ASSET_PATH }}
-          token: ${{ secrets.GITHUB_TOKEN }}
+          tag_name: ${{ env.TAG_NAME }}
+          name: ${{ env.TAG_NAME }}
+          files: dist/*
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+          prerelease: ${{ contains(env.TAG_NAME, '-') }}
+          body: |
+            ## Install
+
+            **macOS** — unzip and drag `Debugtron.app` into `/Applications`. The
+            build is unsigned, so macOS will refuse to open it until you clear
+            the quarantine flag:
+
+            ```sh
+            xattr -dr com.apple.quarantine /Applications/Debugtron.app
+            ```
+
+            **Windows** — run the `Setup.exe` for your architecture. SmartScreen
+            will warn about an unknown publisher; choose *More info* → *Run anyway*.
+
+            **Linux** — `sudo dpkg -i Debugtron-*.deb` (Debian/Ubuntu) or
+            `sudo rpm -i Debugtron-*.rpm` (Fedora/RHEL).

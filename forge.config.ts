@@ -59,8 +59,8 @@ const config: ForgeConfig = {
       name: "@electron-forge/publisher-github",
       config: {
         repository: {
-          owner: "pd4d10",
-          name: "debugtron",
+          owner: "blgn94",
+          name: "debugtron-custom",
         },
       },
     },

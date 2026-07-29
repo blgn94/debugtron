@@ -1,9 +1,9 @@
 {
   "name": "debugtron",
   "productName": "Debugtron",
-  "version": "1.0.0-alpha.0",
+  "version": "1.0.0-alpha.1",
   "description": "Debug in-production Electron based App",
-  "repository": "pd4d10/debugtron",
+  "repository": "blgn94/debugtron-custom",
   "license": "MIT",
   "author": "Rongjian Zhang <pd4d10@gmail.com>",
   "main": ".vite/build/main.js",
