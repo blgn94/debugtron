@@ -15,8 +15,11 @@ const config: ForgeConfig = {
   makers: [
     new MakerSquirrel({}),
     new MakerZIP({}, ['darwin']),
-    new MakerRpm({}),
-    new MakerDeb({}),
+    // Packager names the binary after productName ("Debugtron"), but these
+    // makers default to looking for the lowercased package name. /usr/bin
+    // still gets a lowercase "debugtron" symlink pointing at it.
+    new MakerRpm({ options: { bin: 'Debugtron' } }),
+    new MakerDeb({ options: { bin: 'Debugtron' } }),
   ],
   plugins: [
     new VitePlugin({
